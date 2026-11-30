@@ -12,9 +12,20 @@ import (
 )
 
 var stopCmd = cli.Command{
-	Name:            "stop",
-	Usage:           "Stop a running instance",
-	ArgsUsage:       "<instance>",
+	Name:      "stop",
+	Usage:     "Stop an instance gracefully or force it to power off",
+	ArgsUsage: "<instance>",
+	Description: `The default is a graceful shutdown. Use --force when the guest state will be
+discarded, for example before running hypeman snapshot restore.
+
+After a forced stop, a macOS guest cannot be used for a stopped snapshot or
+fork until you start it and stop it gracefully again.`,
+	Flags: []cli.Flag{
+		&cli.BoolFlag{
+			Name:  "force",
+			Usage: "Power off the VM without asking the guest to shut down",
+		},
+	},
 	Action:          handleStop,
 	HideHelpCommand: true,
 }
@@ -75,7 +86,7 @@ var restoreCmd = cli.Command{
 func handleStop(ctx context.Context, cmd *cli.Command) error {
 	args := cmd.Args().Slice()
 	if len(args) < 1 {
-		return fmt.Errorf("instance name or ID required\nUsage: hypeman stop <instance>")
+		return fmt.Errorf("instance name or ID required\nUsage: hypeman stop [--force] <instance>")
 	}
 
 	client := hypeman.NewClient(getDefaultRequestOptions(cmd)...)
@@ -90,9 +101,14 @@ func handleStop(ctx context.Context, cmd *cli.Command) error {
 		opts = append(opts, debugMiddlewareOption)
 	}
 
+	params := hypeman.InstanceStopParams{}
+	if cmd.IsSet("force") {
+		params.Force = hypeman.Opt(cmd.Bool("force"))
+	}
+
 	fmt.Fprintf(os.Stderr, "Stopping %s...\n", args[0])
 
-	instance, err := client.Instances.Stop(ctx, instanceID, opts...)
+	instance, err := client.Instances.Stop(ctx, instanceID, params, opts...)
 	if err != nil {
 		return err
 	}

@@ -22,9 +22,15 @@ var resourcesCmd = cli.Command{
 
 Resources include CPU, memory, disk, network, and GPU (if available).
 Oversubscription ratios are applied to calculate effective limits. GPU profile
-availability is calculated per profile; counts across profiles are not additive.
-For vGPU hosts, allocatable slots exclude quarantined VFs, and used and
-quarantined counts can overlap while an affected instance still holds its VF.
+availability counts how many more instances can be placed if only that profile
+is added. Counts aren't additive: placing one profile can reduce the capacity
+for other profiles on the same GPU.
+
+Allocatable GPU slots are free slots eligible for placement. For vGPU, this
+excludes VFs quarantined after a guest driver initialization failure. A VF can
+count as both used and quarantined until the instance releases it. If the VF
+health state cannot be read or written, no vGPU slots are allocatable until the
+state is repaired or the next write succeeds.
 
 Examples:
   # Show all resources (default table format)
@@ -288,27 +294,14 @@ func printGPUInfo(gpu gjson.Result) {
 	mode := gpu.Get("mode").String()
 	totalSlots := gpu.Get("total_slots").Int()
 	usedSlots := gpu.Get("used_slots").Int()
-	allocatableSlots := gpu.Get("allocatable_slots").Int()
-	quarantinedSlots := gpu.Get("quarantined_slots").Int()
-
-	if mode == "vgpu" {
-		fmt.Printf(
-			"GPU: %s mode (%d/%d slots used, %d allocatable, %d quarantined)\n",
-			mode,
-			usedSlots,
-			totalSlots,
-			allocatableSlots,
-			quarantinedSlots,
-		)
-	} else {
-		fmt.Printf(
-			"GPU: %s mode (%d/%d slots used, %d allocatable)\n",
-			mode,
-			usedSlots,
-			totalSlots,
-			allocatableSlots,
-		)
+	fmt.Printf("GPU: %s mode (%d/%d slots used", mode, usedSlots, totalSlots)
+	if slots := gpu.Get("allocatable_slots"); slots.Exists() {
+		fmt.Printf(", %d allocatable", slots.Int())
 	}
+	if slots := gpu.Get("quarantined_slots"); mode == "vgpu" && slots.Exists() {
+		fmt.Printf(", %d quarantined", slots.Int())
+	}
+	fmt.Println(")")
 
 	if reason := gpu.Get("placement_disabled_reason").String(); reason != "" {
 		fmt.Printf("Placement disabled: %s\n", reason)

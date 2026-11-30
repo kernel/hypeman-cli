@@ -1,0 +1,120 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v3"
+)
+
+func TestStopForceRequest(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		flag     string
+		wantBody string
+	}{
+		{name: "force", flag: "--force", wantBody: `{"force":true}`},
+		{name: "default", wantBody: `{}`},
+		{name: "explicit false", flag: "--force=false", wantBody: `{"force":false}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, requests := newInstanceMutationServer(t, http.MethodPost, "/instances/vm-id/stop")
+			args := []string{"hypeman", "--base-url", server.URL, "stop", "my-vm"}
+			if tt.flag != "" {
+				args = append(args, tt.flag)
+			}
+			require.NoError(t, runInstanceCommand(t, &stopCmd, args))
+			require.Len(t, requests, 1)
+			assert.JSONEq(t, tt.wantBody, <-requests)
+		})
+	}
+}
+
+func TestUpdateNetworkRequest(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		flags    []string
+		wantBody string
+	}{
+		{name: "download", flags: []string{"--bandwidth-down", "1Gbps"}, wantBody: `{"network":{"bandwidth_download":"1Gbps"}}`},
+		{name: "upload", flags: []string{"--bandwidth-up", "125MB/s"}, wantBody: `{"network":{"bandwidth_upload":"125MB/s"}}`},
+		{name: "both", flags: []string{"--bandwidth-down", "1Gbps", "--bandwidth-up", "125MB/s"}, wantBody: `{"network":{"bandwidth_download":"1Gbps","bandwidth_upload":"125MB/s"}}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, requests := newInstanceMutationServer(t, http.MethodPatch, "/instances/vm-id")
+			args := append([]string{"hypeman", "--base-url", server.URL, "update", "network", "my-vm"}, tt.flags...)
+			require.NoError(t, runInstanceCommand(t, &updateNetworkCmd, args))
+			require.Len(t, requests, 1)
+			assert.JSONEq(t, tt.wantBody, <-requests)
+		})
+	}
+}
+
+func TestUpdateNetworkRequiresBandwidth(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	args := []string{"hypeman", "--base-url", server.URL, "update", "network", "my-vm"}
+	require.ErrorContains(t, runInstanceCommand(t, &updateNetworkCmd, args), "at least one of --bandwidth-down or --bandwidth-up is required")
+	require.ErrorContains(t, runInstanceCommand(t, &updateNetworkCmd, append(args, "--bandwidth-down", " ")), "--bandwidth-down requires a bandwidth limit")
+}
+
+// urfave/cli keeps a flag's IsSet state across calls to Run. Copy the original
+// flag definitions so every invocation starts with fresh optional flags.
+func runInstanceCommand(t *testing.T, cmd *cli.Command, args []string) error {
+	t.Helper()
+	original := cmd.Flags
+	flags := make([]cli.Flag, 0, len(original))
+	for _, flag := range original {
+		switch f := flag.(type) {
+		case *cli.BoolFlag:
+			copy := *f
+			flags = append(flags, &copy)
+		case *cli.StringFlag:
+			copy := *f
+			flags = append(flags, &copy)
+		default:
+			t.Fatalf("cannot copy flag type %T", f)
+		}
+	}
+	cmd.Flags = flags
+	defer func() { cmd.Flags = original }()
+	return Command.Run(context.Background(), args)
+}
+
+func newInstanceMutationServer(t *testing.T, method, path string) (*httptest.Server, <-chan string) {
+	t.Helper()
+	requests := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/instances":
+			fmt.Fprint(w, `[{"id":"vm-id","name":"my-vm"}]`)
+		case r.Method == method && r.URL.Path == path:
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			select {
+			case requests <- string(body):
+			default:
+				t.Error("unexpected duplicate instance mutation")
+			}
+			fmt.Fprint(w, `{"id":"vm-id","name":"my-vm","state":"Stopped"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, requests
+}

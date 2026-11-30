@@ -21,7 +21,13 @@ var runCmd = cli.Command{
 	Name:      "run",
 	Usage:     "Create and start a new instance from an image",
 	ArgsUsage: "<image>",
-	Description: `Create and start a new virtual machine instance from an OCI image.
+	Description: `Create and start a new virtual machine instance from an image.
+
+Linux container guests support amd64 and arm64. Experimental darwin/arm64 guests
+require an offline-imported macOS disk image and the vz hypervisor on Apple
+silicon (select it with --hypervisor vz). macOS guests clone the image's complete
+boot disk, so leave --overlay-size unset. If set, --memory must be at least
+4 GiB in whole MiB and --cpus must be at least 2, both within VZ host limits.
 
 Examples:
   # Basic run
@@ -66,20 +72,20 @@ Examples:
 		},
 		&cli.StringFlag{
 			Name:  "platform",
-			Usage: `Target platform as os/arch[/variant]. Linux supports amd64 and arm64; experimental darwin/arm64 requires an offline-imported macOS disk image and vz on Apple silicon. Omit to use the cached native image or host platform`,
+			Usage: `Target platform as os/arch[/variant] (omit to use the cached native image or host platform)`,
 		},
 		&cli.StringFlag{
 			Name:  "memory",
-			Usage: `Base memory size (e.g., "1GB", "512MB"). Linux defaults to 1GB. macOS defaults to the image memory; explicit values must be at least 4 GiB in whole MiB and within VZ host limits`,
+			Usage: `Base memory size (e.g., "1GB", "512MB"; default: 1GB for Linux or the image's memory for macOS)`,
 		},
 		&cli.IntFlag{
 			Name:        "cpus",
-			Usage:       "Number of virtual CPUs. Linux defaults to 2. macOS defaults to the image vCPU count; explicit values must be at least 2 and within VZ host limits",
+			Usage:       "Number of virtual CPUs (default: 2 for Linux or the image's vCPU count for macOS)",
 			HideDefault: true,
 		},
 		&cli.StringFlag{
 			Name:  "overlay-size",
-			Usage: `Writable overlay disk size (e.g., "10GB"). Linux defaults to 10GB. Omit for macOS guests, which clone the image's complete boot disk`,
+			Usage: `Writable overlay disk size (default: "10GB" for Linux; omit for macOS)`,
 		},
 		&cli.StringFlag{
 			Name:  "hotplug-size",
