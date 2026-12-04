@@ -40,10 +40,17 @@ var updateAutoStandbyCmd = cli.Command{
 	Name:      "auto-standby",
 	Usage:     "Update the auto-standby policy for an instance",
 	ArgsUsage: "<instance>",
+	Description: `Omitted settings stay unchanged. The values passed for an ignore flag replace
+that list. Pass an empty value (--ignore-destination-port '' or
+--ignore-source-cidr '') to clear a list.
+
+Use --enabled=false to disable auto-standby without losing the idle timeout or
+ignore lists. Pass --enabled by itself to re-enable the saved policy.`,
 	Flags: []cli.Flag{
 		&cli.BoolFlag{
-			Name:  "enabled",
-			Usage: "Enable Linux-only automatic standby based on inbound TCP activity",
+			Name:        "enabled",
+			Usage:       "Enable or disable Linux-only automatic standby based on inbound TCP activity",
+			HideDefault: true,
 		},
 		&cli.StringFlag{
 			Name:  "idle-timeout",
@@ -51,11 +58,11 @@ var updateAutoStandbyCmd = cli.Command{
 		},
 		&cli.StringSliceFlag{
 			Name:  "ignore-destination-port",
-			Usage: "TCP destination port that should not keep the instance awake (can be repeated)",
+			Usage: "Set the list of TCP destination ports that do not keep the instance awake (repeatable)",
 		},
 		&cli.StringSliceFlag{
 			Name:  "ignore-source-cidr",
-			Usage: "Client CIDR that should not keep the instance awake (can be repeated)",
+			Usage: "Set the list of client CIDRs that do not keep the instance awake (repeatable)",
 		},
 	},
 	Action:          handleUpdateAutoStandby,

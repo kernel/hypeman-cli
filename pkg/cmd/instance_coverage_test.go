@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"github.com/urfave/cli/v3"
 )
 
@@ -68,6 +69,61 @@ func TestUpdateNetworkRequiresBandwidth(t *testing.T) {
 	require.ErrorContains(t, runInstanceCommand(t, &updateNetworkCmd, append(args, "--bandwidth-down", " ")), "--bandwidth-down requires a bandwidth limit")
 }
 
+func TestUpdateAutoStandbyRequest(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		flags    []string
+		wantBody string
+	}{
+		{
+			name:     "timeout change leaves enabled state and lists unchanged",
+			flags:    []string{"--idle-timeout", "10m"},
+			wantBody: `{"auto_standby":{"idle_timeout":"10m"}}`,
+		},
+		{
+			name:     "disable without discarding settings",
+			flags:    []string{"--enabled=false"},
+			wantBody: `{"auto_standby":{"enabled":false}}`,
+		},
+		{
+			name:     "re-enable with saved settings",
+			flags:    []string{"--enabled"},
+			wantBody: `{"auto_standby":{"enabled":true}}`,
+		},
+		{
+			name:     "clear ports without altering CIDRs",
+			flags:    []string{"--ignore-destination-port", ""},
+			wantBody: `{"auto_standby":{"ignore_destination_ports":[]}}`,
+		},
+		{
+			name:     "clear CIDRs without altering ports",
+			flags:    []string{"--ignore-source-cidr", ""},
+			wantBody: `{"auto_standby":{"ignore_source_cidrs":[]}}`,
+		},
+		{
+			name:     "replace ignored ports",
+			flags:    []string{"--ignore-destination-port", "22", "--ignore-destination-port", "9000"},
+			wantBody: `{"auto_standby":{"ignore_destination_ports":[22,9000]}}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, requests := newInstanceMutationServer(t, http.MethodPatch, "/instances/vm-id")
+			args := append([]string{"hypeman", "--base-url", server.URL, "update", "auto-standby", "my-vm"}, tt.flags...)
+			require.NoError(t, runInstanceCommand(t, &updateAutoStandbyCmd, args))
+			require.Len(t, requests, 1)
+			assert.JSONEq(t, tt.wantBody, <-requests)
+		})
+	}
+}
+
+func TestRunOmitsUnspecifiedAutoStandbyEnabled(t *testing.T) {
+	server, requests := newInstanceMutationServer(t, http.MethodPost, "/instances")
+	args := []string{"hypeman", "--base-url", server.URL, "run", "--name", "my-vm", "--auto-standby-idle-timeout", "10m", "test-image"}
+	require.NoError(t, runInstanceCommand(t, &runCmd, args))
+	require.Len(t, requests, 1)
+	assert.JSONEq(t, `{"idle_timeout":"10m"}`, gjson.Get(<-requests, "auto_standby").Raw)
+}
+
 // urfave/cli keeps a flag's IsSet state across calls to Run. Copy the original
 // flag definitions so every invocation starts with fresh optional flags.
 func runInstanceCommand(t *testing.T, cmd *cli.Command, args []string) error {
@@ -80,6 +136,12 @@ func runInstanceCommand(t *testing.T, cmd *cli.Command, args []string) error {
 			copy := *f
 			flags = append(flags, &copy)
 		case *cli.StringFlag:
+			copy := *f
+			flags = append(flags, &copy)
+		case *cli.StringSliceFlag:
+			copy := *f
+			flags = append(flags, &copy)
+		case *cli.IntFlag:
 			copy := *f
 			flags = append(flags, &copy)
 		default:
@@ -99,6 +161,8 @@ func newInstanceMutationServer(t *testing.T, method, path string) (*httptest.Ser
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/instances":
 			fmt.Fprint(w, `[{"id":"vm-id","name":"my-vm"}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/images/test-image":
+			fmt.Fprint(w, `{"name":"test-image","status":"ready"}`)
 		case r.Method == method && r.URL.Path == path:
 			body, err := io.ReadAll(r.Body)
 			if err != nil {

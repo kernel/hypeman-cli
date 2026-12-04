@@ -133,8 +133,9 @@ Examples:
 			Usage: `Egress enforcement mode: "all" or "http_https_only"`,
 		},
 		&cli.BoolFlag{
-			Name:  "auto-standby-enabled",
-			Usage: "Enable Linux-only automatic standby based on inbound TCP activity",
+			Name:        "auto-standby-enabled",
+			Usage:       "Enable Linux-only automatic standby based on inbound TCP activity (disabled if omitted)",
+			HideDefault: true,
 		},
 		&cli.StringFlag{
 			Name:  "auto-standby-idle-timeout",
