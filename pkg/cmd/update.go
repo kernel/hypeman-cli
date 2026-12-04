@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/kernel/hypeman-cli/lib/compose"
 	"github.com/kernel/hypeman-go"
@@ -22,12 +23,14 @@ Currently supported:
   hypeman update egress-credentials <instance> --env KEY=VALUE
   hypeman update expiration <instance> --ttl 2h
   hypeman update health-check <instance> --type http --http-port 8080
+  hypeman update network <instance> --bandwidth-down 1Gbps --bandwidth-up 500Mbps
   hypeman update restart-policy <instance> --policy on_failure --max-attempts 5`,
 	Commands: []*cli.Command{
 		&updateAutoStandbyCmd,
 		&updateEgressCredentialsCmd,
 		&updateExpirationCmd,
 		&updateHealthCheckCmd,
+		&updateNetworkCmd,
 		&updateRestartPolicyCmd,
 	},
 	HideHelpCommand: true,
@@ -37,10 +40,17 @@ var updateAutoStandbyCmd = cli.Command{
 	Name:      "auto-standby",
 	Usage:     "Update the auto-standby policy for an instance",
 	ArgsUsage: "<instance>",
+	Description: `Omitted settings stay unchanged. The values passed for an ignore flag replace
+that list. Pass an empty value (--ignore-destination-port '' or
+--ignore-source-cidr '') to clear a list.
+
+Use --enabled=false to disable auto-standby without losing the idle timeout or
+ignore lists. Pass --enabled by itself to re-enable the saved policy.`,
 	Flags: []cli.Flag{
 		&cli.BoolFlag{
-			Name:  "enabled",
-			Usage: "Enable Linux-only automatic standby based on inbound TCP activity",
+			Name:        "enabled",
+			Usage:       "Enable or disable Linux-only automatic standby based on inbound TCP activity",
+			HideDefault: true,
 		},
 		&cli.StringFlag{
 			Name:  "idle-timeout",
@@ -48,11 +58,11 @@ var updateAutoStandbyCmd = cli.Command{
 		},
 		&cli.StringSliceFlag{
 			Name:  "ignore-destination-port",
-			Usage: "TCP destination port that should not keep the instance awake (can be repeated)",
+			Usage: "Set the list of TCP destination ports that do not keep the instance awake (repeatable)",
 		},
 		&cli.StringSliceFlag{
 			Name:  "ignore-source-cidr",
-			Usage: "Client CIDR that should not keep the instance awake (can be repeated)",
+			Usage: "Set the list of client CIDRs that do not keep the instance awake (repeatable)",
 		},
 	},
 	Action:          handleUpdateAutoStandby,
@@ -98,6 +108,31 @@ var updateHealthCheckCmd = cli.Command{
 	ArgsUsage:       "<instance>",
 	Flags:           healthCheckFlags(""),
 	Action:          handleUpdateHealthCheck,
+	HideHelpCommand: true,
+}
+
+var updateNetworkCmd = cli.Command{
+	Name:      "network",
+	Usage:     "Update an instance's network bandwidth limits",
+	ArgsUsage: "<instance>",
+	Description: `Set one or both bandwidth limits. Limits must be greater than zero; omitted
+limits stay unchanged.
+
+Changes take effect immediately for running, initializing, and paused instances.
+Stopped instances apply them on the next hypeman start; standby instances on
+the next hypeman restore. Other states are not supported. Increases require
+available host network capacity.`,
+	Flags: []cli.Flag{
+		&cli.StringFlag{
+			Name:  "bandwidth-down",
+			Usage: `Download limit from the external network to the VM (e.g., "1Gbps", "125MB/s")`,
+		},
+		&cli.StringFlag{
+			Name:  "bandwidth-up",
+			Usage: `Upload limit from the VM to the external network (e.g., "1Gbps", "125MB/s")`,
+		},
+	},
+	Action:          handleUpdateNetwork,
 	HideHelpCommand: true,
 }
 
@@ -267,6 +302,57 @@ func handleUpdateHealthCheck(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	fmt.Println(instance.ID)
+	return nil
+}
+
+func handleUpdateNetwork(ctx context.Context, cmd *cli.Command) error {
+	if cmd.NArg() != 1 {
+		return fmt.Errorf("one instance ID or name required\nUsage: hypeman update network <instance> [flags]")
+	}
+	if !cmd.IsSet("bandwidth-down") && !cmd.IsSet("bandwidth-up") {
+		return fmt.Errorf("at least one of --bandwidth-down or --bandwidth-up is required")
+	}
+
+	var params hypeman.InstanceUpdateParams
+	if cmd.IsSet("bandwidth-down") {
+		limit := cmd.String("bandwidth-down")
+		if strings.TrimSpace(limit) == "" {
+			return fmt.Errorf("--bandwidth-down requires a bandwidth limit")
+		}
+		params.Network.BandwidthDownload = hypeman.Opt(limit)
+	}
+	if cmd.IsSet("bandwidth-up") {
+		limit := cmd.String("bandwidth-up")
+		if strings.TrimSpace(limit) == "" {
+			return fmt.Errorf("--bandwidth-up requires a bandwidth limit")
+		}
+		params.Network.BandwidthUpload = hypeman.Opt(limit)
+	}
+
+	instance := cmd.Args().First()
+	client := hypeman.NewClient(getDefaultRequestOptions(cmd)...)
+	instanceID, err := ResolveInstance(ctx, &client, instance)
+	if err != nil {
+		return err
+	}
+
+	var opts []option.RequestOption
+	if cmd.Root().Bool("debug") {
+		opts = append(opts, debugMiddlewareOption)
+	}
+
+	format := cmd.Root().String("format")
+	if format == "auto" {
+		fmt.Fprintf(os.Stderr, "Updating network bandwidth for %s...\n", instance)
+	}
+	updated, err := client.Instances.Update(ctx, instanceID, params, opts...)
+	if err != nil {
+		return err
+	}
+	if format != "auto" {
+		return ShowJSON(os.Stdout, "update network", gjson.Parse(updated.RawJSON()), format, cmd.Root().String("transform"))
+	}
+	fmt.Println(updated.ID)
 	return nil
 }
 

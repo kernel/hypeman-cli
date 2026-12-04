@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
 
 	"github.com/kernel/hypeman-go"
 	"github.com/kernel/hypeman-go/option"
@@ -25,6 +27,25 @@ var buildCmd = cli.Command{
 
 The path argument specifies the build context directory containing the
 source code and Dockerfile. If not specified, the current directory is used.
+Build submission is unavailable when the server runs in macOS-only mode.
+
+With --registry-credentials-stdin, supply a JSON object keyed by exact registry
+hosts (no scheme or path). Each entry requires username and password strings and
+may include an RFC3339 expires_at. The JSON is limited to 65,536 characters and
+16 registries. Values must not contain CR or LF, and credentials cannot override
+Hypeman's local output registry. Omit the flag or pass {} for normal build behavior.
+
+The server keeps credentials in memory for at most 30 minutes from submission
+(including queue time), or until the earliest expires_at, whichever comes first.
+The ephemeral builder receives them in its Docker auth configuration. They are
+not saved in host build metadata or configuration and are removed at build
+completion or cancellation. An updated builder image is required. Credentialed
+builds pull directly in BuildKit without populating the shared base-image mirror.
+Credentials are not refreshed or recovered after a restart; resubmit interrupted
+or expired builds with fresh ones.
+
+Keep any credentials file outside the build context. HTTP debug dumps are
+skipped for builds that use --registry-credentials-stdin.
 
 Subcommands are available for managing builds:
   hypeman build list       List builds
@@ -40,6 +61,9 @@ Examples:
 
   # Build with a specific Dockerfile
   hypeman build -f Dockerfile.prod ./myapp
+
+  # Build with temporary credentials for private registries
+  hypeman build --registry-credentials-stdin ./myapp < /path/to/registry-credentials.json
 
   # Build with custom timeout
   hypeman build --timeout 1200 ./myapp`,
@@ -78,6 +102,10 @@ Examples:
 		&cli.StringFlag{
 			Name:  "secrets",
 			Usage: `JSON array of secret references to inject during build (e.g., '[{"id":"npm_token"}]')`,
+		},
+		&cli.BoolFlag{
+			Name:  "registry-credentials-stdin",
+			Usage: "Read a JSON object of registry credentials from stdin",
 		},
 		&cli.StringFlag{
 			Name:  "image-name",
@@ -144,6 +172,14 @@ func handleBuild(ctx context.Context, cmd *cli.Command) error {
 		dockerfileContent = string(content)
 	}
 
+	var registryCredentials string
+	if cmd.Bool("registry-credentials-stdin") {
+		registryCredentials, err = readBuildRegistryCredentials(cmd.Reader)
+		if err != nil {
+			return err
+		}
+	}
+
 	timeout := cmd.Int("timeout")
 
 	fmt.Fprintf(os.Stderr, "Building from %s...\n", contextPath)
@@ -158,7 +194,8 @@ func handleBuild(ctx context.Context, cmd *cli.Command) error {
 	client := hypeman.NewClient(getDefaultRequestOptions(cmd)...)
 
 	var opts []option.RequestOption
-	if cmd.Root().Bool("debug") {
+	// The HTTP dump includes the entire multipart body, including credentials.
+	if cmd.Root().Bool("debug") && registryCredentials == "" {
 		opts = append(opts, debugMiddlewareOption)
 	}
 
@@ -170,6 +207,9 @@ func handleBuild(ctx context.Context, cmd *cli.Command) error {
 
 	if dockerfileContent != "" {
 		params.Dockerfile = hypeman.Opt(dockerfileContent)
+	}
+	if registryCredentials != "" {
+		params.RegistryCredentials = hypeman.Opt(registryCredentials)
 	}
 
 	if v := cmd.String("base-image-digest"); v != "" {
@@ -226,6 +266,22 @@ func handleBuild(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	return nil
+}
+
+func readBuildRegistryCredentials(r io.Reader) (string, error) {
+	const maxLength = 65536 // characters, not bytes
+	data, err := io.ReadAll(io.LimitReader(r, maxLength*utf8.UTFMax+1))
+	if err != nil {
+		return "", fmt.Errorf("read build registry credentials from stdin: %w", err)
+	}
+	if utf8.RuneCount(data) > maxLength {
+		return "", fmt.Errorf("build registry credentials must be at most %d characters", maxLength)
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' || !utf8.Valid(data) || !json.Valid(data) {
+		return "", fmt.Errorf("--registry-credentials-stdin requires a valid JSON object")
+	}
+	return string(data), nil
 }
 
 // streamBuildEventsSDK streams build events using the SDK
