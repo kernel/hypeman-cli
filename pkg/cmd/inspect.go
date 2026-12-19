@@ -17,6 +17,8 @@ var inspectCmd = cli.Command{
 	Name:      "inspect",
 	Usage:     "Get instance details by ID or name",
 	ArgsUsage: "<instance>",
+	Description: `For vGPU instances, GPU details can include the assigned device's sysfs path.
+An mdev device UUID is reported only on mdev hosts.`,
 	Flags: []cli.Flag{
 		&cli.BoolFlag{
 			Name:  "show-env",

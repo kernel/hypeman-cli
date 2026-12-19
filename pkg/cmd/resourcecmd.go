@@ -21,7 +21,16 @@ var resourcesCmd = cli.Command{
 	Description: `Display current host resource capacity, allocation status, and per-instance breakdown.
 
 Resources include CPU, memory, disk, network, and GPU (if available).
-Oversubscription ratios are applied to calculate effective limits.
+Oversubscription ratios are applied to calculate effective limits. GPU profile
+availability counts how many more instances can be placed if only that profile
+is added. Counts aren't additive: placing one profile can reduce the capacity
+for other profiles on the same GPU.
+
+Allocatable GPU slots are free slots eligible for placement. For vGPU, this
+excludes VFs quarantined after a guest driver initialization failure. A VF can
+count as both used and quarantined until the instance releases it. If the VF
+health state cannot be read or written, no vGPU slots are allocatable until the
+state is repaired or the next write succeeds.
 
 Examples:
   # Show all resources (default table format)
@@ -285,8 +294,18 @@ func printGPUInfo(gpu gjson.Result) {
 	mode := gpu.Get("mode").String()
 	totalSlots := gpu.Get("total_slots").Int()
 	usedSlots := gpu.Get("used_slots").Int()
+	fmt.Printf("GPU: %s mode (%d/%d slots used", mode, usedSlots, totalSlots)
+	if slots := gpu.Get("allocatable_slots"); slots.Exists() {
+		fmt.Printf(", %d allocatable", slots.Int())
+	}
+	if slots := gpu.Get("quarantined_slots"); mode == "vgpu" && slots.Exists() {
+		fmt.Printf(", %d quarantined", slots.Int())
+	}
+	fmt.Println(")")
 
-	fmt.Printf("GPU: %s mode (%d/%d slots used)\n", mode, usedSlots, totalSlots)
+	if reason := gpu.Get("placement_disabled_reason").String(); reason != "" {
+		fmt.Printf("Placement disabled: %s\n", reason)
+	}
 
 	if mode == "vgpu" {
 		profiles := gpu.Get("profiles")
@@ -301,6 +320,7 @@ func printGPUInfo(gpu gjson.Result) {
 				fmt.Printf("%-14s %-10s %d\n", name, vram, available)
 				return true
 			})
+			fmt.Println("Availability is per profile; counts are not additive.")
 		}
 	} else if mode == "passthrough" {
 		devices := gpu.Get("devices")

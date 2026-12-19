@@ -36,12 +36,16 @@ var autoStandbyHoldCmd = cli.Command{
 	Name:      "hold",
 	Usage:     "Hold off auto-standby for an instance",
 	ArgsUsage: "<instance>",
-	Description: `Place a hold that prevents the auto-standby controller from putting the instance
-into standby before the returned HOLD UNTIL time, and cancel any queued standby attempt.
+	Description: `Place a hold that prevents automatic standby until the returned HOLD UNTIL time
+and cancels any queued auto-standby attempt.
+
+The hold lasts for the policy's idle timeout, capped by the server's maximum hold
+(10 seconds by default). Each call replaces the previous hold, so calling again
+after shortening the idle timeout can move HOLD UNTIL earlier.
 
 Use this before opening a connection to a candidate-idle instance: success means it
-is safe to connect until HOLD UNTIL, while a conflict error means the instance is in
-standby (or irrevocably entering it) and must be restored first.
+is safe to connect until HOLD UNTIL. If the hold is refused because the instance is
+in standby or irrevocably entering it, run hypeman restore before connecting.
 
 Instances where auto-standby is disabled, unconfigured, or unsupported succeed and
 report their current status, because no auto-standby will occur.
@@ -151,35 +155,28 @@ func buildAutoStandbyPolicy(cmd *cli.Command, prefix string) (hypeman.AutoStandb
 	ignoreDestinationPortFlag := prefix + "ignore-destination-port"
 	ignoreSourceCIDRFlag := prefix + "ignore-source-cidr"
 
-	enabledSet := cmd.IsSet(enabledFlag)
-	idleTimeout := cmd.String(idleTimeoutFlag)
-	ignoreSourceCIDRs := cleanStringValues(cmd.StringSlice(ignoreSourceCIDRFlag))
-	ignoreDestinationPorts, err := parseAutoStandbyPorts(cmd.StringSlice(ignoreDestinationPortFlag), ignoreDestinationPortFlag)
-	if err != nil {
-		return hypeman.AutoStandbyPolicyParam{}, false, err
-	}
-
-	if !enabledSet && idleTimeout == "" && len(ignoreDestinationPorts) == 0 && len(ignoreSourceCIDRs) == 0 {
-		return hypeman.AutoStandbyPolicyParam{}, false, nil
-	}
-
-	if enabledSet {
+	if cmd.IsSet(enabledFlag) {
 		policy.Enabled = hypeman.Opt(cmd.Bool(enabledFlag))
-	} else {
-		policy.Enabled = hypeman.Opt(true)
 	}
-
-	if idleTimeout != "" {
+	if idleTimeout := cmd.String(idleTimeoutFlag); idleTimeout != "" {
 		policy.IdleTimeout = hypeman.Opt(idleTimeout)
 	}
-	if len(ignoreDestinationPorts) > 0 {
-		policy.IgnoreDestinationPorts = ignoreDestinationPorts
+
+	// Nil leaves a list out of the request; a non-nil empty list clears it.
+	if cmd.IsSet(ignoreDestinationPortFlag) {
+		ports, err := parseAutoStandbyPorts(cmd.StringSlice(ignoreDestinationPortFlag), ignoreDestinationPortFlag)
+		if err != nil {
+			return hypeman.AutoStandbyPolicyParam{}, false, err
+		}
+		policy.IgnoreDestinationPorts = ports
 	}
-	if len(ignoreSourceCIDRs) > 0 {
-		policy.IgnoreSourceCidrs = ignoreSourceCIDRs
+	if cmd.IsSet(ignoreSourceCIDRFlag) {
+		policy.IgnoreSourceCidrs = cleanStringValues(cmd.StringSlice(ignoreSourceCIDRFlag))
 	}
 
-	return policy, true, nil
+	set := policy.Enabled.Valid() || policy.IdleTimeout.Valid() ||
+		policy.IgnoreDestinationPorts != nil || policy.IgnoreSourceCidrs != nil
+	return policy, set, nil
 }
 
 func parseAutoStandbyPorts(rawPorts []string, flagName string) ([]int64, error) {

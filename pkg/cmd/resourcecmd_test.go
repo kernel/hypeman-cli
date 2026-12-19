@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"io"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestParseReclaimBytes(t *testing.T) {
@@ -33,6 +36,50 @@ func TestParseReclaimBytes(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestPrintGPUInfoShowsPlacementCapacity(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		gpu  string
+		want []string
+	}{
+		{
+			name: "available",
+			gpu: `{"mode":"vgpu","total_slots":64,"used_slots":5,"allocatable_slots":57,
+				"quarantined_slots":2,"profiles":[{"name":"L40S-1Q","framebuffer_mb":1024,"available":57}]}`,
+			want: []string{"(5/64 slots used, 57 allocatable, 2 quarantined)", "Availability is per profile; counts are not additive."},
+		},
+		{
+			name: "placement disabled",
+			gpu: `{"mode":"vgpu","total_slots":64,"used_slots":5,"allocatable_slots":0,
+				"quarantined_slots":2,"placement_disabled_reason":"VF health state unavailable"}`,
+			want: []string{"(5/64 slots used, 0 allocatable, 2 quarantined)", "Placement disabled: VF health state unavailable"},
+		},
+		{
+			name: "older server without placement fields",
+			gpu:  `{"mode":"vgpu","total_slots":64,"used_slots":5}`,
+			want: []string{"(5/64 slots used)"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			originalStdout := os.Stdout
+			reader, writer, err := os.Pipe()
+			require.NoError(t, err)
+			os.Stdout = writer
+			defer func() { os.Stdout = originalStdout }()
+			defer reader.Close()
+
+			printGPUInfo(gjson.Parse(tt.gpu))
+
+			require.NoError(t, writer.Close())
+			output, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			for _, want := range tt.want {
+				assert.Contains(t, string(output), want)
+			}
 		})
 	}
 }
