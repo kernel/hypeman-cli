@@ -18,7 +18,7 @@ func TestShowCapabilities(t *testing.T) {
 	payload := []byte(`{
 		"default_runtime": {"available": true, "name": "cloud-hypervisor"},
 		"features": ["instances", "images", "devices"],
-		"host": {"arch": "amd64", "os": "linux"},
+		"host": {"arch": "amd64", "os": "linux", "cpu_model": "AMD EPYC 9334 32-Core Processor"},
 		"images": {"default_platform": "linux/amd64", "platforms": ["linux/amd64", "linux/arm64"]},
 		"network": {"guest_to_guest": false, "model": "bridge", "gateway": "192.168.100.1", "subnet": "192.168.100.0/24"},
 		"runtimes": [
@@ -36,6 +36,7 @@ func TestShowCapabilities(t *testing.T) {
 	assert.Contains(t, out, "API version:  1.2.3")
 	assert.Contains(t, out, "OS:           linux")
 	assert.Contains(t, out, "Arch:         amd64")
+	assert.Contains(t, out, "CPU model:    AMD EPYC 9334 32-Core Processor")
 	assert.Contains(t, out, "Name:         cloud-hypervisor")
 	assert.Contains(t, out, "cloud-hypervisor  yes")
 	assert.Contains(t, out, "snapshots, standby")
@@ -66,6 +67,7 @@ func TestShowCapabilitiesOmitsMissingOptionalFields(t *testing.T) {
 
 	assert.Contains(t, out, "Gateway:           -")
 	assert.Contains(t, out, "Subnet:            -")
+	assert.NotContains(t, out, "CPU model:")
 	assert.NotContains(t, out, "RUNTIMES")
 	assert.Contains(t, out, "SERVER FEATURES\n  -")
 }

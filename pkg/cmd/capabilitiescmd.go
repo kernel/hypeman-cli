@@ -17,10 +17,11 @@ var capabilitiesCmd = cli.Command{
 	Name:    "capabilities",
 	Aliases: []string{"capability"},
 	Usage:   "Show machine-readable host capabilities",
-	Description: `Report server and API version, host OS/architecture, every runtime available on
-this host with its per-runtime feature IDs, the configured default runtime and
-whether it is available, guest networking model and host gateway, supported
-image platforms, and stable server-level feature IDs.
+	Description: `Report server and API version, host OS/architecture and CPU model (with normalized
+whitespace, when reported), every runtime available on this host with its per-runtime
+feature IDs, the configured default runtime and whether it is available, guest
+networking model and host gateway, supported image platforms, and stable server-level
+feature IDs.
 
 Runtime-derived values reflect the actual host (for example, snapshot and
 standby support on macOS is gated on the host OS version), so clients can gate
@@ -78,6 +79,9 @@ func showCapabilities(w io.Writer, data []byte) error {
 	fmt.Fprintln(w, "HOST")
 	fmt.Fprintf(w, "  OS:           %s\n", orDash(host.Get("os").String()))
 	fmt.Fprintf(w, "  Arch:         %s\n", orDash(host.Get("arch").String()))
+	if model := host.Get("cpu_model").String(); model != "" {
+		fmt.Fprintf(w, "  CPU model:    %s\n", model)
+	}
 
 	defaultRuntime := obj.Get("default_runtime")
 	fmt.Fprintln(w)

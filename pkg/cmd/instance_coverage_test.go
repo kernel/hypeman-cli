@@ -124,6 +124,66 @@ func TestRunOmitsUnspecifiedAutoStandbyEnabled(t *testing.T) {
 	assert.JSONEq(t, `{"idle_timeout":"10m"}`, gjson.Get(<-requests, "auto_standby").Raw)
 }
 
+func TestRunUsesServerResourceDefaultsUnlessOverridden(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		flags    []string
+		platform string
+		want     map[string]string
+	}{
+		{
+			name:     "macOS uses image defaults without an overlay",
+			flags:    []string{"--platform", "darwin/arm64", "--hypervisor", "vz"},
+			platform: "darwin/arm64",
+		},
+		{
+			name:     "explicit Linux resource settings",
+			flags:    []string{"--platform", "linux/amd64", "--memory", "8GB", "--cpus", "4", "--overlay-size", "20GB"},
+			platform: "linux/amd64",
+			want:     map[string]string{"size": `"8GB"`, "vcpus": "4", "overlay_size": `"20GB"`},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, requests := newInstanceMutationServer(t, http.MethodPost, "/instances")
+			args := append([]string{"hypeman", "--base-url", server.URL, "run", "--name", "my-vm"}, tt.flags...)
+			require.NoError(t, runInstanceCommand(t, &runCmd, append(args, "test-image")))
+			require.Len(t, requests, 1)
+			body := gjson.Parse(<-requests)
+			assert.Equal(t, tt.platform, body.Get("platform").String())
+			for _, field := range []string{"size", "vcpus", "overlay_size"} {
+				assert.Equal(t, tt.want[field], body.Get(field).Raw, "request field %s", field)
+			}
+		})
+	}
+}
+
+func TestLogsWithSwtpmSource(t *testing.T) {
+	queries := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/instances":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `[{"id":"vm-id","name":"my-vm"}]`)
+		case r.Method == http.MethodGet && r.URL.Path == "/instances/vm-id/logs":
+			select {
+			case queries <- r.URL.Query().Get("source"):
+			default:
+				t.Error("unexpected duplicate logs request")
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: \"test log line\"\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	args := []string{"hypeman", "--base-url", server.URL, "logs", "--source", "swtpm", "my-vm"}
+	require.NoError(t, runInstanceCommand(t, &logsCmd, args))
+	require.Len(t, queries, 1)
+	assert.Equal(t, "swtpm", <-queries)
+}
+
 // urfave/cli keeps a flag's IsSet state across calls to Run. Copy the original
 // flag definitions so every invocation starts with fresh optional flags.
 func runInstanceCommand(t *testing.T, cmd *cli.Command, args []string) error {

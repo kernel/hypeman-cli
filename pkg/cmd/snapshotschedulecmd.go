@@ -23,9 +23,10 @@ var snapshotScheduleCmd = cli.Command{
 }
 
 var snapshotScheduleSetCmd = cli.Command{
-	Name:      "set",
-	Usage:     "Create or update a snapshot schedule for an instance",
-	ArgsUsage: "<instance>",
+	Name:        "set",
+	Usage:       "Create or update a snapshot schedule for an instance",
+	ArgsUsage:   "<instance>",
+	Description: "You cannot create or update a schedule while a standby export of the instance is in progress.",
 	Flags: []cli.Flag{
 		&cli.StringFlag{
 			Name:     "interval",
@@ -66,6 +67,7 @@ var snapshotScheduleDeleteCmd = cli.Command{
 	Aliases:         []string{"rm"},
 	Usage:           "Delete the snapshot schedule for an instance",
 	ArgsUsage:       "<instance>",
+	Description:     "You cannot delete the schedule while a standby export of the instance is in progress.",
 	Action:          handleSnapshotScheduleDelete,
 	HideHelpCommand: true,
 }
